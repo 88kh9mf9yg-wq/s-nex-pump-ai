@@ -44,7 +44,7 @@ async def run():
                     if kind=="create":
                         print("NEW",mint,flush=True)
                         if not authenticated or mint in tracked or now-last_sub<1: continue
-                        if len(tracked)>=25:
+                        if len(tracked)>=1:
                             old=next(iter(tracked))
                             if now-tracked[old][0]<30: continue
                             await send("unsubscribeTokenTrade",keys=[old])
