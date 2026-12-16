@@ -19,6 +19,8 @@ position = None
 closed = 0
 wins = 0
 realized = 0.0
+history = collections.deque(maxlen=20)
+market = {"connected": False, "last_trade": 0, "buys": 0, "sells": 0, "buyers": 0}
 
 def log(*args):
     print(*args, flush=True)
@@ -70,6 +72,7 @@ async def run():
 
                 await send("subscribeNewToken")
                 log("AUTH", authenticated)
+                market["connected"] = authenticated
                 delay = 5
 
                 if position and authenticated:
@@ -221,6 +224,7 @@ async def run():
                         )
 
                     buys, sells, buyers = windows[10]
+                    market.update(last_trade=time.time(), buys=buys, sells=sells, buyers=buyers, mint=mint)
 
                     if position and position["mint"] == mint:
 
@@ -236,6 +240,7 @@ async def run():
                             position["peak"], pct
                         )
 
+                        position.update(value=value, pnl=pnl, pct=pct, price=price)
                         reason = None
 
                         if pct <= -5:
@@ -274,6 +279,7 @@ async def run():
                                 "TOTAL PNL", round(realized, 6)
                             )
 
+                            history.appendleft(dict(mint=mint, reason=reason, pnl=pnl, pct=pct, timestamp=time.time()))
                             position = None
                             q.clear()
 
@@ -297,7 +303,7 @@ async def run():
                                 "mint": mint,
                                 "qty": qty,
                                 "cost": ORDER,
-                                "peak": -100
+                                "peak": -100, "value": qty*price*(1-SLIPPAGE)*(1-FEE), "price": price
                             }
 
                             log(
@@ -311,10 +317,50 @@ async def run():
                             )
 
         except Exception as exc:
+            market["connected"] = False
             log("Disconnected", type(exc).__name__)
 
         await asyncio.sleep(delay)
         delay = min(delay*2, 120)
 
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+STARTED = time.time()
+PAGE = """<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S NEX PUMP AI</title><style>
+body{background:#080d17;color:#edf3ff;font:16px Arial;margin:20px}main{max-width:1000px;margin:auto}h1{color:#42e8ae}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card{background:#131d2c;border:1px solid #26354a;border-radius:14px;padding:18px;margin-bottom:12px}small{color:#94a3b8}strong{display:block;font-size:24px;margin-top:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere} .green{color:#42e8ae}.red{color:#ff6577}
+</style><main><h1>S NEX PUMP AI V3</h1><p>SIMÜLASYON • GERÇEK PARA KAPALI</p><p id="status">Bağlanıyor</p><div class="grid" id="cards"></div><div class="card"><h2>Açık pozisyon</h2><pre id="pos"></pre></div><div class="card"><h2>Son 20 kapanan işlem</h2><pre id="hist"></pre></div></main><script>
+const el=id=>document.getElementById(id), fmt=n=>Number(n).toFixed(6);
+async function refresh(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json(),p=d.position,m=d.market;
+el('status').textContent='Panel aktif | Veri bağlantısı: '+(m.connected?'açık':'kapalı')+' | Son veri: '+(m.last_trade?Math.max(0,Math.floor(Date.now()/1000-m.last_trade))+' sn önce':'yok');
+const cards=[['Başlangıç',fmt(d.initial)+' SOL'],['Nakit',fmt(d.cash)+' SOL'],['Tahmini toplam kasa',fmt(d.cash+(p?p.value:0))+' SOL'],['Gerçekleşen K/Z',fmt(d.realized)+' SOL'],['Kapanan',d.closed],['Kazançlı',d.wins],['Diğer',d.closed-d.wins],['Başarı',d.closed?(100*d.wins/d.closed).toFixed(1)+'%':'—'],['10 sn alış SOL',fmt(m.buys)],['10 sn satış SOL',fmt(m.sells)],['Farklı alıcı',m.buyers],['Çalışma süresi',Math.floor(d.uptime/60)+' dk']];
+el('cards').replaceChildren(...cards.map(([k,v])=>{let a=document.createElement('div');a.className='card';let b=document.createElement('small');b.textContent=k;let c=document.createElement('strong');c.textContent=v;a.append(b,c);return a}));
+el('pos').textContent=p? p.mint+' | Maliyet '+fmt(p.cost)+' SOL | Tahmini K/Z '+fmt(p.value-p.cost)+' SOL | '+((p.value/p.cost-1)*100).toFixed(2)+'%':'Pozisyon yok';
+el('hist').textContent=d.history.map(x=>new Date(x.timestamp*1000).toLocaleTimeString()+' | '+x.mint+' | '+x.reason+' | '+fmt(x.pnl)+' SOL').join(String.fromCharCode(10))||'Henüz işlem yok';
+}catch(e){el('status').textContent='Panel bağlantısı kesildi';}finally{setTimeout(refresh,1000)}}refresh();
+</script></html>"""
+class Dashboard(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/api/status":
+            body = json.dumps(dict(initial=INITIAL,cash=cash,realized=realized,closed=closed,wins=wins,position=position.copy() if position else None,market=market.copy(),history=list(history),uptime=int(time.time()-STARTED))).encode()
+            kind = "application/json"
+        elif self.path == "/":
+            body = PAGE.encode()
+            kind = "text/html; charset=utf-8"
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type",kind)
+        self.send_header("Cache-Control","no-store")
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self,*args):
+        pass
+
 if __name__ == "__main__":
+    if not KEY or os.getenv("TRADING_MODE") != "paper":
+        raise SystemExit("PAPER MODE REQUIRED")
+    server = ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","8080"))),Dashboard)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    log("V3 DASHBOARD READY")
     asyncio.run(run())
