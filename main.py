@@ -335,13 +335,22 @@ def wallet_loop():
         wallet["status"] = "not configured"
         return
     while True:
-        try:
-            payload = json.dumps({"jsonrpc":"2.0","id":1,"method":"getBalance","params":[address,{"commitment":"confirmed"}]}).encode()
-            req = urllib.request.Request("https://api.mainnet-beta.solana.com", data=payload, headers={"Content-Type":"application/json"})
-            with urllib.request.urlopen(req, timeout=10) as response:
-                result = json.load(response)
-            wallet.update(balance=result["result"]["value"]/1e9,status="ok",updated=time.time())
-        except Exception:
+        for endpoint in (os.getenv("SOLANA_RPC_URL", "").strip(), "https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com", "https://rpc.ankr.com/solana"):
+            if not endpoint:
+                continue
+            try:
+                payload = json.dumps({"jsonrpc":"2.0","id":1,"method":"getBalance","params":[address,{"commitment":"confirmed"}]}).encode()
+                req = urllib.request.Request(endpoint, data=payload, headers={"Content-Type":"application/json","User-Agent":"S-NEX/5.3"})
+                with urllib.request.urlopen(req, timeout=8) as response:
+                    result = json.load(response)
+                balance = result["result"]["value"]
+                if not isinstance(balance, int) or balance < 0:
+                    raise ValueError("Invalid balance")
+                wallet.update(balance=balance/1e9,status="ok",updated=time.time())
+                break
+            except Exception as exc:
+                log("WALLET RPC", type(exc).__name__)
+        else:
             wallet["status"] = "RPC unavailable"
         time.sleep(30)
 
@@ -351,7 +360,7 @@ PAGE = """<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewp
 const e=id=>document.getElementById(id),sol=n=>n==null?'—':Number(n).toFixed(4)+' SOL';
 function rows(id,items){e(id).replaceChildren(...items.map(([k,v])=>{const a=document.createElement('div'),b=document.createElement('span'),c=document.createElement('span');a.className='row';b.textContent=k;c.textContent=v;a.append(b,c);return a}))}
 async function refresh(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json(),p=d.position,m=d.market,w=d.wallet||{},total=d.cash+(p?p.value:0),profit=total-d.initial;
-e('status').textContent=m.connected?'● Bot çalışıyor · Sanal işlem modu':'● Piyasa bağlantısı bekleniyor';e('status').className=m.connected?'green':'red';e('real').textContent=sol(w.balance);e('walletStatus').textContent=({'ok':'Sadece izleme · '+new Date(w.updated*1000).toLocaleTimeString(),'RPC unavailable':'Bakiye güncellenemedi; varsa son bilinen değer','not configured':'Cüzdan ayarı eksik','waiting':'Bakiye sorgulanıyor'})[w.status]||'Bakiye bekleniyor';e('paper').textContent=sol(total);e('pnl').textContent=(profit>0?'+':'')+sol(profit);e('pnl').className=profit>=0?'green':'red';e('counts').textContent='Kapanan: '+d.closed+' · Kârlı: '+d.wins+' · Diğer: '+(d.closed-d.wins);e('action').textContent=p?'Sanal pozisyon açık':'Alım fırsatı bekleniyor';rows('position',p?[['Yatırılan',sol(p.cost)],['Tahmini değer',sol(p.value)],['Kâr / zarar',((p.value/p.cost-1)*100).toFixed(2)+'%'],['Token',p.mint]]:[]);rows('history',d.history.length?d.history.slice(0,5).map(x=>[new Date(x.timestamp*1000).toLocaleTimeString()+' · '+x.mint.slice(0,6)+'…',sol(x.pnl)]):[['Henüz kapanan işlem yok','']]);e('market').textContent='Fırsat puanı: '+(m.score??'—')+String.fromCharCode(10)+Object.entries(m.windows||{}).map(([s,v])=>s+' sn: alış '+sol(v.buys)+' / satış '+sol(v.sells)+' / alıcı '+v.buyers).join(String.fromCharCode(10));e('system').textContent='V5.2 · Çalışma süresi: '+Math.floor(d.uptime/60)+' dk · Son veri: '+(m.last_trade?Math.max(0,Math.floor(Date.now()/1000-m.last_trade))+' sn önce':'yok')+' · Nakit: '+sol(d.cash);
+e('status').textContent=m.connected?'● Bot çalışıyor · Sanal işlem modu':'● Piyasa bağlantısı bekleniyor';e('status').className=m.connected?'green':'red';e('real').textContent=sol(w.balance);e('walletStatus').textContent=({'ok':'Sadece izleme · '+new Date(w.updated*1000).toLocaleTimeString(),'RPC unavailable':'Bakiye güncellenemedi; varsa son bilinen değer','not configured':'Cüzdan ayarı eksik','waiting':'Bakiye sorgulanıyor'})[w.status]||'Bakiye bekleniyor';e('paper').textContent=sol(total);e('pnl').textContent=(profit>0?'+':'')+sol(profit);e('pnl').className=profit>=0?'green':'red';e('counts').textContent='Kapanan: '+d.closed+' · Kârlı: '+d.wins+' · Diğer: '+(d.closed-d.wins);e('action').textContent=p?'Sanal pozisyon açık':'Alım fırsatı bekleniyor';rows('position',p?[['Yatırılan',sol(p.cost)],['Tahmini değer',sol(p.value)],['Kâr / zarar',((p.value/p.cost-1)*100).toFixed(2)+'%'],['Token',p.mint]]:[]);rows('history',d.history.length?d.history.slice(0,5).map(x=>[new Date(x.timestamp*1000).toLocaleTimeString()+' · '+x.mint.slice(0,6)+'…',sol(x.pnl)]):[['Henüz kapanan işlem yok','']]);e('market').textContent='Fırsat puanı: '+(m.score??'—')+String.fromCharCode(10)+Object.entries(m.windows||{}).map(([s,v])=>s+' sn: alış '+sol(v.buys)+' / satış '+sol(v.sells)+' / alıcı '+v.buyers).join(String.fromCharCode(10));e('system').textContent='V5.3 · Çalışma süresi: '+Math.floor(d.uptime/60)+' dk · Son veri: '+(m.last_trade?Math.max(0,Math.floor(Date.now()/1000-m.last_trade))+' sn önce':'yok')+' · Nakit: '+sol(d.cash);
 }catch(err){e('status').textContent='Bağlantı kesildi · Ekrandaki değerler eski olabilir';e('status').className='red'}finally{setTimeout(refresh,1000)}}refresh();
 </script></html>"""
 class Dashboard(BaseHTTPRequestHandler):
