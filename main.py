@@ -345,7 +345,7 @@ class Dashboard(BaseHTTPRequestHandler):
         if path == "/api/status":
             body = json.dumps(dict(initial=INITIAL,cash=cash,realized=realized,closed=closed,wins=wins,position=position.copy() if position else None,market=market.copy(),history=list(history),uptime=int(time.time()-STARTED))).encode()
             kind = "application/json"
-        elif path == "/":
+        elif path in ("/", "/dashboard", "/index.html", ""):
             body = PAGE.encode()
             kind = "text/html; charset=utf-8"
         else:
@@ -354,6 +354,7 @@ class Dashboard(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type",kind)
         self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
     def log_message(self,*args):
