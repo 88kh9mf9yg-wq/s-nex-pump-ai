@@ -21,19 +21,20 @@ async def run():
                             reason=e.get("reason")
                             safe_reason=reason if reason in ("connection_limit","invalid_key","expired","revoked","missing_key","invalid","expired_key") else "unspecified"
                             print("AUTH RESULT",status if status in ("ok","free","error") else "unknown",safe_reason,flush=True)
-                            authenticated=status=="ok"
+                            authenticated=status in ("ok","free")
                             break
                 await send("subscribeNewToken")
                 print("AUTH OK | PAPER MONITOR" if authenticated else "LAUNCH ONLY | KEY NOT ACCEPTED",flush=True)
                 delay=5
                 last_sub=0
+                trade_count=0
                 async for raw in ws:
                     try: e=json.loads(raw)
                     except ValueError: continue
                     now=time.monotonic()
                     if e.get("type"):
                         print("CONTROL",e.get("type"),e.get("code",""),flush=True)
-                        if e.get("type")=="auth" and e.get("status")!="ok":
+                        if e.get("type")=="auth" and e.get("status") not in ("ok","free"):
                             authenticated=False
                             print("AUTH DOWNGRADE | LAUNCH ONLY",flush=True)
                         continue
@@ -52,6 +53,9 @@ async def run():
                         await send("subscribeTokenTrade",keys=[mint])
                         last_sub=now
                     elif kind in ("buy","sell") and mint in tracked and e.get("quoteMint")==SOL:
+                        trade_count+=1
+                        if trade_count==1 or trade_count%100==0:
+                            print("TRADE DATA RECEIVED",trade_count,flush=True)
                         q=tracked[mint][1]
                         try: amount=float(e.get("quoteAmount") or 0)
                         except (ValueError,TypeError): continue
