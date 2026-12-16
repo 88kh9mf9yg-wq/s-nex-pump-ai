@@ -53,7 +53,7 @@ async def run():
                         await send("subscribeTokenTrade",keys=[mint])
                         last_sub=now
                     elif kind in ("buy","sell") and mint in tracked and e.get("quoteMint")==SOL:
-                        trade_count+=1
+                        trade_count+=1; print("TRADE FIELDS", sorted(e.keys()), flush=True) if trade_count==1 else None
                         if trade_count==1 or trade_count%100==0:
                             print("TRADE DATA RECEIVED",trade_count,flush=True)
                         q=tracked[mint][1]
