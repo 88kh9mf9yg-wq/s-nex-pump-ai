@@ -327,11 +327,30 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 STARTED = time.time()
+import urllib.request
+wallet = {"balance": None, "status": "waiting", "updated": None}
+def wallet_loop():
+    address = os.getenv("WALLET_ADDRESS", "").strip()
+    if not address:
+        wallet["status"] = "not configured"
+        return
+    while True:
+        try:
+            payload = json.dumps({"jsonrpc":"2.0","id":1,"method":"getBalance","params":[address,{"commitment":"confirmed"}]}).encode()
+            req = urllib.request.Request("https://api.mainnet-beta.solana.com", data=payload, headers={"Content-Type":"application/json"})
+            with urllib.request.urlopen(req, timeout=10) as response:
+                result = json.load(response)
+            wallet.update(balance=result["result"]["value"]/1e9,status="ok",updated=time.time())
+        except Exception:
+            wallet["status"] = "RPC unavailable"
+        time.sleep(30)
+
 PAGE = """<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S NEX PUMP AI</title><style>
 body{background:#080d17;color:#edf3ff;font:16px Arial;margin:20px}main{max-width:1000px;margin:auto}h1{color:#42e8ae}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card{background:#131d2c;border:1px solid #26354a;border-radius:14px;padding:18px;margin-bottom:12px}small{color:#94a3b8}strong{display:block;font-size:24px;margin-top:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere} .green{color:#42e8ae}.red{color:#ff6577}
-</style><main><h1>S NEX PUMP AI V4</h1><p>SIMÜLASYON • GERÇEK PARA KAPALI</p><p id="status">Bağlanıyor</p><div class="grid" id="cards"></div><div class="card"><h2>Hacim ve alıcı ivmesi</h2><pre id="flow"></pre></div><div class="card"><h2>Açık pozisyon</h2><pre id="pos"></pre></div><div class="card"><h2>Son 20 kapanan işlem</h2><pre id="hist"></pre></div></main><script>
+</style><main><h1>S NEX PUMP AI V5</h1><p>SIMÜLASYON • GERÇEK PARA KAPALI</p><p id="status">Bağlanıyor</p><div class="card"><h2>Gerçek cüzdan • Sadece izleme</h2><strong id="wallet">Bekleniyor</strong></div><div class="grid" id="cards"></div><div class="card"><h2>Hacim ve alıcı ivmesi</h2><pre id="flow"></pre></div><div class="card"><h2>Açık pozisyon</h2><pre id="pos"></pre></div><div class="card"><h2>Son 20 kapanan işlem</h2><pre id="hist"></pre></div></main><script>
 const el=id=>document.getElementById(id), fmt=n=>Number(n).toFixed(6);
 async function refresh(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json(),p=d.position,m=d.market;
+el('wallet').textContent=d.wallet?.status==='ok'?fmt(d.wallet.balance)+' SOL':(d.wallet?.status||'Bekleniyor')+(d.wallet?.balance!=null?' | Son bilinen: '+fmt(d.wallet.balance)+' SOL':'');
 el('status').textContent='Panel aktif | Veri bağlantısı: '+(m.connected?'açık':'kapalı')+' | Son veri: '+(m.last_trade?Math.max(0,Math.floor(Date.now()/1000-m.last_trade))+' sn önce':'yok');
 const cards=[['Başlangıç',fmt(d.initial)+' SOL'],['Nakit',fmt(d.cash)+' SOL'],['Tahmini toplam kasa',fmt(d.cash+(p?p.value:0))+' SOL'],['Gerçekleşen K/Z',fmt(d.realized)+' SOL'],['Kapanan',d.closed],['Kazançlı',d.wins],['Diğer',d.closed-d.wins],['Başarı',d.closed?(100*d.wins/d.closed).toFixed(1)+'%':'—'],['10 sn alış SOL',fmt(m.buys)],['10 sn satış SOL',fmt(m.sells)],['Farklı alıcı',m.buyers],['Çalışma süresi',Math.floor(d.uptime/60)+' dk']];
 el('cards').replaceChildren(...cards.map(([k,v])=>{let a=document.createElement('div');a.className='card';let b=document.createElement('small');b.textContent=k;let c=document.createElement('strong');c.textContent=v;a.append(b,c);return a}));
@@ -344,7 +363,7 @@ class Dashboard(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == "/api/status":
-            body = json.dumps(dict(initial=INITIAL,cash=cash,realized=realized,closed=closed,wins=wins,position=position.copy() if position else None,market=market.copy(),history=list(history),uptime=int(time.time()-STARTED))).encode()
+            body = json.dumps(dict(wallet=wallet.copy(),initial=INITIAL,cash=cash,realized=realized,closed=closed,wins=wins,position=position.copy() if position else None,market=market.copy(),history=list(history),uptime=int(time.time()-STARTED))).encode()
             kind = "application/json"
         elif path in ("/", "/dashboard", "/index.html", ""):
             body = PAGE.encode()
@@ -366,5 +385,6 @@ if __name__ == "__main__":
         raise SystemExit("PAPER MODE REQUIRED")
     server = ThreadingHTTPServer(("0.0.0.0",int(os.getenv("PORT","8080"))),Dashboard)
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    log("V3 DASHBOARD READY")
+    threading.Thread(target=wallet_loop,daemon=True).start()
+    log("V5 DASHBOARD READY")
     asyncio.run(run())
