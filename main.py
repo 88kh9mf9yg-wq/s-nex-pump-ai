@@ -1,6 +1,6 @@
 import asyncio, os, json, time, collections, math
 import websockets
-KEY=os.getenv("PUMPDEV_API_KEY")
+KEY=os.getenv("PUMPDEV_API_KEY","").strip()
 SOL="So11111111111111111111111111111111111111112"
 async def run():
     if not KEY or os.getenv("TRADING_MODE")!="paper":
@@ -17,10 +17,14 @@ async def run():
                     while True:
                         e=json.loads(await ws.recv())
                         if e.get("type")=="auth":
-                            if e.get("status")!="ok": raise RuntimeError("Auth rejected")
+                            status=e.get("status")
+                            reason=e.get("reason")
+                            safe_reason=reason if reason in ("connection_limit","invalid_key","expired","revoked","missing_key","invalid","expired_key") else "unspecified"
+                            print("AUTH RESULT",status if status in ("ok","free","error") else "unknown",safe_reason,flush=True)
+                            authenticated=status=="ok"
                             break
                 await send("subscribeNewToken")
-                print("AUTH OK | PAPER MONITOR",flush=True)
+                print("AUTH OK | PAPER MONITOR" if authenticated else "LAUNCH ONLY | KEY NOT ACCEPTED",flush=True)
                 delay=5
                 last_sub=0
                 async for raw in ws:
@@ -29,14 +33,16 @@ async def run():
                     now=time.monotonic()
                     if e.get("type"):
                         print("CONTROL",e.get("type"),e.get("code",""),flush=True)
-                        if e.get("type")=="auth" and e.get("status")!="ok": break
+                        if e.get("type")=="auth" and e.get("status")!="ok":
+                            authenticated=False
+                            print("AUTH DOWNGRADE | LAUNCH ONLY",flush=True)
                         continue
                     mint=e.get("mint")
                     kind=e.get("txType")
-                    if not mint or e.get("quoteMint")!=SOL: continue
+                    if not mint: continue
                     if kind=="create":
                         print("NEW",mint,flush=True)
-                        if mint in tracked or now-last_sub<1: continue
+                        if not authenticated or mint in tracked or now-last_sub<1: continue
                         if len(tracked)>=25:
                             old=next(iter(tracked))
                             if now-tracked[old][0]<30: continue
@@ -45,7 +51,7 @@ async def run():
                         tracked[mint]=(now,collections.deque())
                         await send("subscribeTokenTrade",keys=[mint])
                         last_sub=now
-                    elif kind in ("buy","sell") and mint in tracked:
+                    elif kind in ("buy","sell") and mint in tracked and e.get("quoteMint")==SOL:
                         q=tracked[mint][1]
                         try: amount=float(e.get("quoteAmount") or 0)
                         except (ValueError,TypeError): continue
