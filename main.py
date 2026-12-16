@@ -325,6 +325,7 @@ async def run():
 
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 STARTED = time.time()
 PAGE = """<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>S NEX PUMP AI</title><style>
 body{background:#080d17;color:#edf3ff;font:16px Arial;margin:20px}main{max-width:1000px;margin:auto}h1{color:#42e8ae}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.card{background:#131d2c;border:1px solid #26354a;border-radius:14px;padding:18px;margin-bottom:12px}small{color:#94a3b8}strong{display:block;font-size:24px;margin-top:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere} .green{color:#42e8ae}.red{color:#ff6577}
@@ -340,10 +341,11 @@ el('hist').textContent=d.history.map(x=>new Date(x.timestamp*1000).toLocaleTimeS
 </script></html>"""
 class Dashboard(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/api/status":
+        path = urlsplit(self.path).path
+        if path == "/api/status":
             body = json.dumps(dict(initial=INITIAL,cash=cash,realized=realized,closed=closed,wins=wins,position=position.copy() if position else None,market=market.copy(),history=list(history),uptime=int(time.time()-STARTED))).encode()
             kind = "application/json"
-        elif self.path == "/":
+        elif path == "/":
             body = PAGE.encode()
             kind = "text/html; charset=utf-8"
         else:
